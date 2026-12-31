@@ -1124,7 +1124,7 @@ function buildEmptyState(){
         tripFood:[], foodRestrictions:"",
         meal:"", frequentFlyer:"", seat:"", flightRequests:"" }
     ],
-    groupFlight:false,
+    groupFlight:true, // ברירת מחדל: מצטרף לטיסות הקבוצה
     independentFlight:false,
     altFlights:false,
     altFlightOptions:[],
@@ -2486,23 +2486,20 @@ function renderFlightStep(container){
     <h2>העדפות בטיסה</h2>
     <p class="sub">פרטי הטיסה הקבוצתית עבור המטיילים</p>
 
-    ${state.independentFlight || state.altFlights ? "" : `
     <div class="switch-row">
       <span class="lbl">אני מצטרף/ת לטיסות הקבוצה במסגרת ההזמנה הקבוצתית של קשרי תרבות תבל</span>
       <label class="switch"><input type="checkbox" id="groupFlight" ${state.groupFlight?"checked":""}><span class="slider"></span></label>
-    </div>`}
+    </div>
 
-    ${state.groupFlight || state.altFlights ? "" : `
     <div class="switch-row">
       <span class="lbl">אני מטפל/ת בהזמנת הטיסה באופן עצמאי (לא מצטרף/ת לטיסת הקבוצה)</span>
       <label class="switch"><input type="checkbox" id="independentFlight" ${state.independentFlight?"checked":""}><span class="slider"></span></label>
-    </div>`}
+    </div>
 
-    ${state.groupFlight || state.independentFlight ? "" : `
     <div class="switch-row">
       <span class="lbl">מעוניין/ת להזמין דרככם טיסות אחרות לטיול הזה</span>
       <label class="switch"><input type="checkbox" id="altFlights" ${state.altFlights?"checked":""}><span class="slider"></span></label>
-    </div>`}
+    </div>
 
     ${state.altFlights ? `
     <div class="field">
@@ -2535,7 +2532,7 @@ function renderFlightStep(container){
   `;
   bindInputs(container);
   // שלושת מתגי הטיסה (קבוצתית / עצמאית / טיסות אחרות דרככם) — בחירה אחת בלבד;
-  // מתג שהודלק מכבה ומסתיר את השניים האחרים
+  // שלושתם מוצגים תמיד; מתג שהודלק מכבה את השניים האחרים
   ["groupFlight","independentFlight","altFlights"].forEach(key=>{
     const el = container.querySelector("#" + key);
     if(!el) return;
