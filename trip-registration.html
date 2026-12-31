@@ -1135,7 +1135,7 @@ function buildEmptyState(){
     cruise:{ roomOptionId:"", wantsRoommate:false, roommateName:"", diningTable:"" },
     shows:{ selected:{}, notes:"", expandedShow:"" },
     address:{ street:"", zip:"", city:"", mobile:"", home:"", email:"" },
-    address2:{ street:"", zip:"", city:"", mobile:"", home:"", email:"" },
+    address2:{ street:"", zip:"", city:"", mobile:"", home:"", email:"", sharedEmail:false },
     emergency:{ name:"", phone1:"", phone2:"" },
     heardAboutUs:"",
     consents:{},
@@ -1164,7 +1164,7 @@ function buildDemoState(){
   s.cruise = { roomOptionId:"", wantsRoommate:false, roommateName:"", diningTable:"חברים מהקבוצה" };
   s.shows = { selected:{}, notes:"נשמח להמלצה על מופעים פופולריים" };
   s.address = { street:"הרצל 12", zip:"6423901", city:"תל אביב", mobile:"0501234567", home:"035551234", email:"demo@example.com" };
-  s.address2 = { street:"הרצל 12", zip:"6423901", city:"תל אביב", mobile:"", home:"035551234", email:"" };
+  s.address2 = { street:"הרצל 12", zip:"6423901", city:"תל אביב", mobile:"", home:"035551234", email:"", sharedEmail:true };
   s.emergency = { name:"יואב ישראלי", phone1:"0507654321", phone2:"039998877" };
   s.heardAboutUs = "אתר אינטרנט";
   s.groupFlight = true;
@@ -2863,8 +2863,14 @@ function renderAddressStep(container){
         <div class="field"><label>טלפון בית</label>
           <input type="tel" data-bind="${prefix}.home" value="${obj.home}"></div>
       </div>
+      ${prefix === "address2" ? `
+      <div class="switch-row">
+        <span class="lbl">כתובת הדוא"ל משותפת עם ${travelerLabel(0)}</span>
+        <label class="switch"><input type="checkbox" id="sharedEmail" ${obj.sharedEmail?"checked":""}><span class="slider"></span></label>
+      </div>` : ""}
+      ${prefix === "address2" && obj.sharedEmail ? "" : `
       <div class="field"><label>דוא"ל <span class="req">*</span></label>
-        <input type="email" data-bind="${prefix}.email" value="${obj.email}"></div>
+        <input type="email" dir="ltr" data-bind="${prefix}.email" value="${obj.email}"></div>`}
     `;
   }
 
@@ -2897,19 +2903,51 @@ function renderAddressStep(container){
       </select></div>
   `;
   bindInputs(container);
+  const shared = container.querySelector("#sharedEmail");
+  if(shared){
+    shared.onchange = (ev)=>{
+      state.address2.sharedEmail = ev.target.checked;
+      renderAddressStep(container);
+    };
+  }
   navButtons(container);
 }
+
+function isValidEmail(v){
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(v || "").trim());
+}
+
+// הדוא"ל של מטייל 2: זהה למטייל 1 אם סומן "משותפת" (או אם לא הוזן), אחרת מה שהוזן
+function traveler2Email(){
+  const a2 = state.address2;
+  return (a2.sharedEmail ? "" : String(a2.email || "").trim()) || String(state.address.email || "").trim();
+}
+
 function validateAddressStep(){
   const a = state.address, e = state.emergency;
   if(!a.street||!a.city||!a.mobile||!a.email||!e.name||!e.phone1){
     alert(`נא למלא את כל שדות החובה של ${travelerLabel(0)}`);
     return false;
   }
+  if(!isValidEmail(a.email)){
+    alert(`${travelerLabel(0)}: כתובת הדוא"ל אינה תקינה`);
+    return false;
+  }
   if(state.travelersCount === "2"){
     const a2 = state.address2;
-    if(!a2.street||!a2.city||!a2.mobile||!a2.email){
+    if(!a2.street||!a2.city||!a2.mobile){
       alert(`נא למלא את כל שדות החובה של ${travelerLabel(1)}`);
       return false;
+    }
+    if(!a2.sharedEmail){
+      if(!a2.email){
+        alert(`${travelerLabel(1)}: נא להזין כתובת דוא"ל, או לסמן שהכתובת משותפת עם ${travelerLabel(0)}`);
+        return false;
+      }
+      if(!isValidEmail(a2.email)){
+        alert(`${travelerLabel(1)}: כתובת הדוא"ל אינה תקינה`);
+        return false;
+      }
     }
   }
   return true;
@@ -3330,6 +3368,10 @@ async function submitForm(){
     submitted_at: new Date().toISOString(),
     ...state
   };
+  // מטייל 2: דוא"ל משותף → נשלחת הכתובת של מטייל 1 (אף פעם לא ערך ריק)
+  if(state.travelersCount === "2"){
+    payload.address2 = { ...state.address2, email: traveler2Email() };
+  }
 
   try{
     const res = await fetch(`${CONFIG.API_BASE}/api/submissions`, {

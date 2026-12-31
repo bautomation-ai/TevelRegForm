@@ -261,8 +261,11 @@ function flattenPayload(p) {
   f.address2_zip    = addr2.zip    || "";
   f.address2_mobile = addr2.mobile || "";
   f.address2_home   = addr2.home   || "";
-  f.address2_email  = addr2.email  || "";
-
+  // שני מטיילים: אם סומן "דוא"ל משותף" (או לא הוזן) — הכתובת של מטייל 1, כך שלא נשלח ערך ריק
+  const twoTravelers = String(p.travelersCount || "1") === "2";
+  f.address2_email  = twoTravelers
+    ? ((addr2.sharedEmail ? "" : String(addr2.email || "").trim()) || addr.email || "")
+    : (addr2.email || "");
   const em = p.emergency || {};
   f.emergency_name   = em.name   || "";
   f.emergency_phone1 = em.phone1 || "";
