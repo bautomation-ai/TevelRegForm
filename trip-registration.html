@@ -1124,6 +1124,7 @@ function buildEmptyState(){
         tripFood:[], foodRestrictions:"",
         meal:"", frequentFlyer:"", seat:"", flightRequests:"" }
     ],
+    groupFlight:false,
     independentFlight:false,
     altFlights:false,
     altFlightOptions:[],
@@ -1166,6 +1167,7 @@ function buildDemoState(){
   s.address2 = { street:"הרצל 12", zip:"6423901", city:"תל אביב", mobile:"", home:"035551234", email:"" };
   s.emergency = { name:"יואב ישראלי", phone1:"0507654321", phone2:"039998877" };
   s.heardAboutUs = "אתר אינטרנט";
+  s.groupFlight = true;
   s.consents = {
     passportValidity:true,
     physicalReq:true,
@@ -1780,6 +1782,17 @@ function formatDateEuropean(isoDate){
   return `${day}/${month}/${year}`;
 }
 
+// תאריך הסף להטבת מטייל מתמיד: 3 שנים לפני יציאת הטיול הנוכחי (YYYY-MM-DD).
+// אם אין תאריך יציאה — 3 שנים אחורה מהיום.
+function frequentTravelerCutoffDate(){
+  const departStr = trip?.fields?.[F.departDate] || "";
+  let d = departStr ? new Date(String(departStr).slice(0,10) + "T00:00:00") : new Date();
+  if(isNaN(d)) d = new Date();
+  d.setFullYear(d.getFullYear() - 3);
+  const pad = (n)=>String(n).padStart(2,"0");
+  return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+}
+
 function buildPaymentSummary(){
   const travelers = Number(state.travelersCount || 1);
   const basePerTraveler = numberFromField(trip?.fields?.[F.baseCost]);
@@ -1898,7 +1911,7 @@ function buildSteps(){
   steps = [];
   steps.push({ id:"personal", title:"פרטים אישיים", render:renderPersonalStep, validate:validatePersonalStep });
   steps.push({ id:"address", title:"כתובת ותקשורת", render:renderAddressStep, validate:validateAddressStep });
-  steps.push({ id:"flight", title:"העדפות בטיסה", render:renderFlightStep, validate:()=>true });
+  steps.push({ id:"flight", title:"העדפות בטיסה", render:renderFlightStep, validate:validateFlightStep });
   if(isCruiseTrip()){
     steps.push({ id:"cruise", title:"הרשמה לשייט", render:renderCruiseStep, validate:validateCruiseStep });
   }
@@ -2046,6 +2059,113 @@ function isValidPassportNumber(num){
   return /^\d+$/.test(num.trim());
 }
 
+/* ---------- Date fields (typed as DD/MM/YYYY, stored as YYYY-MM-DD) ---------- */
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function isoToDisplayDate(v){
+  if(!v) return "";
+  if(ISO_DATE_RE.test(v)){ const [y,m,d] = v.split("-"); return `${d}/${m}/${y}`; }
+  return v; // partial / invalid text the user typed
+}
+
+// "DD/MM/YYYY" -> "YYYY-MM-DD" if it is a real calendar date, else null
+function displayToIsoDate(s){
+  const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(s || "");
+  if(!m) return null;
+  const d = +m[1], mo = +m[2], y = +m[3];
+  const dt = new Date(0);
+  dt.setUTCFullYear(y, mo - 1, d); // (Date.UTC would map years < 100 to 19xx)
+  if(dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null;
+  return `${m[3]}-${m[2]}-${m[1]}`;
+}
+
+// Auto-insert slashes while typing. "1/5/1985" -> "01/05/1985", "15051985" -> "15/05/1985"
+function maskDateText(raw, deleting){
+  let v = (raw || "").replace(/[.\-\s\\]/g, "/");
+  v = v.replace(/(^|\/)(\d)(?=\/)/g, (_, sep, dg) => sep + "0" + dg); // pad a single digit closed by a separator
+  const digits = v.replace(/\D/g, "").slice(0, 8);
+  let out = digits.slice(0, 2);
+  if(digits.length > 2) out += "/" + digits.slice(2, 4);
+  else if(digits.length === 2 && !deleting) out += "/";
+  if(digits.length > 4) out += "/" + digits.slice(4, 8);
+  else if(digits.length === 4 && !deleting) out += "/";
+  return out;
+}
+
+function todayMidnightUTC(){
+  const n = new Date();
+  return Date.UTC(n.getFullYear(), n.getMonth(), n.getDate());
+}
+
+// Returns an error message for a date field, or "" if OK. kind: "passportExpiry" | "dob"
+function dateFieldError(kind, value){
+  if(!value) return "";
+  if(!ISO_DATE_RE.test(value)){
+    return /^\d{2}\/\d{2}\/\d{4}$/.test(value)
+      ? "התאריך שהוזן לא קיים – בדקו את היום והחודש"
+      : "יש להזין תאריך מלא: יום/חודש/שנה, שנה בארבע ספרות (למשל 2031)";
+  }
+  const [y, m, d] = value.split("-").map(Number);
+  const t = Date.UTC(y, m - 1, d);
+  const today = todayMidnightUTC();
+  const thisYear = new Date().getFullYear();
+  if(kind === "passportExpiry"){
+    if(t < today) return y < 2000
+      ? "שנת התוקף לא תקינה – יש להזין שנה בארבע ספרות (למשל 2031)"
+      : "תוקף הדרכון כבר עבר – יש לחדש את הדרכון";
+    if(y > thisYear + 11) return "שנת התוקף לא סבירה – נא לבדוק את התאריך בדרכון";
+  }else if(kind === "dob"){
+    if(t > today) return "תאריך הלידה לא יכול להיות בעתיד";
+    if(y < thisYear - 110) return "שנת הלידה לא תקינה – יש להזין שנה בארבע ספרות (למשל 1985)";
+  }
+  return "";
+}
+
+function showFieldError(id, msg){
+  const errorDiv = document.getElementById("err_" + id);
+  const input = document.getElementById(id);
+  if(errorDiv) errorDiv.textContent = msg ? "⚠️ " + msg : "";
+  if(input) input.style.borderColor = msg ? "var(--error)" : "";
+}
+
+function bindDateFields(container){
+  container.querySelectorAll("[data-date-field]").forEach(input=>{
+    const key = input.dataset.dateField;
+    const idx = parseInt(input.dataset.idx, 10);
+    input.addEventListener("input", e=>{
+      const deleting = /^delete/.test(e.inputType || "");
+      const before = input.value;
+      const caret = input.selectionStart;
+      const masked = maskDateText(before, deleting);
+      if(masked !== before){
+        input.value = masked;
+        // keep the caret after the same number of digits
+        let pos = masked.length;
+        if(caret !== before.length){
+          const digitsBeforeCaret = before.slice(0, caret).replace(/\D/g, "").length;
+          let seen = 0; pos = 0;
+          while(pos < masked.length && seen < digitsBeforeCaret){ if(/\d/.test(masked[pos])) seen++; pos++; }
+        }
+        try{ input.setSelectionRange(pos, pos); }catch(err){}
+      }
+      const iso = displayToIsoDate(input.value);
+      const value = iso || input.value;
+      state.travelers[idx][key] = value;
+      const err = dateFieldError(key, value);
+      if(key === "passportExpiry"){
+        const warn = document.getElementById(`passportWarn_${idx}`);
+        const w = iso && !err ? passportExpiryWarning(iso) : "";
+        if(warn) warn.innerHTML = w ? `<div class="alert-box" style="margin:8px 0;">${w}</div>` : "";
+      }
+      // live feedback once the date is complete; clear errors as soon as it becomes valid
+      if(!err || input.value.length === 10) showFieldError(input.id, err);
+    });
+    input.addEventListener("blur", ()=>{
+      showFieldError(input.id, dateFieldError(key, state.travelers[idx][key]));
+    });
+  });
+}
+
 function passportExpiryWarning(expiryDate){
   if(!expiryDate || !trip || !trip.fields || !trip.fields[F.departDate]) {
     return "";
@@ -2115,14 +2235,17 @@ function travelerFieldsHtml(idx){
       </div>
       <div class="field">
         <label>תוקף דרכון <span class="req">*</span></label>
-        <input type="date" data-bind="travelers.${idx}.passportExpiry" value="${t.passportExpiry}" id="passportExpiry_${idx}">
+        <input type="text" inputmode="numeric" autocomplete="off" maxlength="10" dir="ltr" placeholder="DD/MM/YYYY" data-date-field="passportExpiry" data-idx="${idx}" value="${isoToDisplayDate(t.passportExpiry)}" id="passportExpiry_${idx}">
+        <div id="err_passportExpiry_${idx}" class="error-msg"></div>
       </div>
     </div>
-    ${passportWarning ? `<div class="alert-box" style="margin:8px 0;">${passportWarning}</div>` : ""}
+    <div id="passportWarn_${idx}">${passportWarning ? `<div class="alert-box" style="margin:8px 0;">${passportWarning}</div>` : ""}</div>
     <div class="row2">
       <div class="field">
         <label>תאריך לידה <span class="req">*</span></label>
-        <input type="date" data-bind="travelers.${idx}.dob" value="${t.dob}"></div>
+        <input type="text" inputmode="numeric" autocomplete="off" maxlength="10" dir="ltr" placeholder="DD/MM/YYYY" data-date-field="dob" data-idx="${idx}" value="${isoToDisplayDate(t.dob)}" id="dob_${idx}">
+        <div id="err_dob_${idx}" class="error-msg"></div>
+      </div>
       <div class="field">
         <label>מקצוע</label>
         <input type="text" data-bind="travelers.${idx}.profession" value="${t.profession}"></div>
@@ -2202,6 +2325,7 @@ function renderPersonalStep(container){
     };
   });
   bindInputs(container);
+  bindDateFields(container);
   bindTripFood(container);
   container.querySelectorAll("[data-gender]").forEach(btn=>{
     btn.onclick = ()=>{
@@ -2306,6 +2430,18 @@ function validatePersonalStep(){
       alert(`${label}: מספר דרכון חייב להכיל מספרים בלבד.`);
       return false;
     }
+
+    // 6. Dates: passport expiry + date of birth
+    for(const [key, name] of [["passportExpiry","תוקף דרכון"],["dob","תאריך לידה"]]){
+      const err = dateFieldError(key, trav[key]);
+      if(err){
+        showFieldError(`${key}_${i}`, err);
+        const el = document.getElementById(`${key}_${i}`);
+        if(el) el.focus();
+        alert(`${label} – ${name}: ${err}`);
+        return false;
+      }
+    }
   }
   
   // All validations passed
@@ -2350,13 +2486,19 @@ function renderFlightStep(container){
     <h2>העדפות בטיסה</h2>
     <p class="sub">פרטי הטיסה הקבוצתית עבור המטיילים</p>
 
-    ${state.altFlights ? "" : `
+    ${state.independentFlight || state.altFlights ? "" : `
+    <div class="switch-row">
+      <span class="lbl">אני מצטרף/ת לטיסות הקבוצה במסגרת ההזמנה הקבוצתית של קשרי תרבות תבל</span>
+      <label class="switch"><input type="checkbox" id="groupFlight" ${state.groupFlight?"checked":""}><span class="slider"></span></label>
+    </div>`}
+
+    ${state.groupFlight || state.altFlights ? "" : `
     <div class="switch-row">
       <span class="lbl">אני מטפל/ת בהזמנת הטיסה באופן עצמאי (לא מצטרף/ת לטיסת הקבוצה)</span>
       <label class="switch"><input type="checkbox" id="independentFlight" ${state.independentFlight?"checked":""}><span class="slider"></span></label>
     </div>`}
 
-    ${state.independentFlight ? "" : `
+    ${state.groupFlight || state.independentFlight ? "" : `
     <div class="switch-row">
       <span class="lbl">מעוניין/ת להזמין דרככם טיסות אחרות לטיול הזה</span>
       <label class="switch"><input type="checkbox" id="altFlights" ${state.altFlights?"checked":""}><span class="slider"></span></label>
@@ -2392,24 +2534,19 @@ function renderFlightStep(container){
     </div>
   `;
   bindInputs(container);
-  const indep = container.querySelector("#independentFlight");
-  if(indep){
-    // טיסה עצמאית — מבטלת ומסתירה את "טיסות אחרות דרככם"
-    indep.onchange = (e)=>{
-      state.independentFlight = e.target.checked;
-      if(e.target.checked) state.altFlights = false;
+  // שלושת מתגי הטיסה (קבוצתית / עצמאית / טיסות אחרות דרככם) — בחירה אחת בלבד;
+  // מתג שהודלק מכבה ומסתיר את השניים האחרים
+  ["groupFlight","independentFlight","altFlights"].forEach(key=>{
+    const el = container.querySelector("#" + key);
+    if(!el) return;
+    el.onchange = (e)=>{
+      if(e.target.checked){
+        state.groupFlight = state.independentFlight = state.altFlights = false;
+      }
+      state[key] = e.target.checked;
       renderFlightStep(container);
     };
-  }
-  // טיסות אחרות דרככם — מבטל ומסתיר את "טיסה עצמאית"
-  const alt = container.querySelector("#altFlights");
-  if(alt){
-    alt.onchange = (e)=>{
-      state.altFlights = e.target.checked;
-      if(e.target.checked) state.independentFlight = false;
-      renderFlightStep(container);
-    };
-  }
+  });
   container.querySelectorAll("[data-alt-flight]").forEach(cb=>{
     cb.onchange = ()=>{
       const set = new Set(state.altFlightOptions);
@@ -2421,6 +2558,14 @@ function renderFlightStep(container){
   });
   container.querySelector("#insuranceOptIn").onchange = (e)=>{ state.insuranceOptIn = e.target.checked; };
   navButtons(container);
+}
+
+function validateFlightStep(){
+  if(!state.groupFlight && !state.independentFlight && !state.altFlights){
+    alert("נא לבחור אחת מאפשרויות הטיסה: טיסות הקבוצה, הזמנה עצמאית, או טיסות אחרות דרככם");
+    return false;
+  }
+  return true;
 }
 
 /* ======================================================================
@@ -3013,7 +3158,8 @@ function renderPaymentStep(container){
   ` : "";
 
   // Frequent traveler info - with proper text
-  const frequentTravelerDate = trip?.namedFields?.["תאריך הטבת מטייל מתמיד"] || "01.01.23";
+  // מטייל מתמיד = טיול איתנו ב-3 השנים שלפני תאריך היציאה של הטיול הנוכחי
+  const frequentTravelerDate = frequentTravelerCutoffDate();
   const frequentTravelerFirstDiscount = trip?.namedFields?.["הנחה ראשונה מטייל מתמיד"] || "25";
   const frequentTravelerSecondDiscount = trip?.namedFields?.["הנחה נוספת מטייל מתמיד"] || "10";
   
@@ -3058,11 +3204,14 @@ function renderPaymentStep(container){
         <div class="num">${formatTripAmount(summary.estimatedTotal)}</div>
       </div>
     </div>
+    <div class="money-note" style="margin-top:8px;">
+      המחיר המוצג אינו כולל עלויות בגין שדרוגים או בקשות מיוחדות, ככל שהתבקשו במסגרת ההרשמה. עדכון בדבר זמינותם ועלותם יימסר בנפרד על ידי צוות קשרי תרבות תבל.
+    </div>
     ${notesHtml}
 
     ${frequentTravelerHtml}
     <div class="switch-row">
-      <span class="lbl">אני מטייל/ת מתמיד/ה (טיול נוסף איתנו לאחר 01.01.23)</span>
+      <span class="lbl">אני מטייל/ת מתמיד/ה (טיול נוסף איתנו לאחר ${formatDateEuropean(frequentTravelerDate)})</span>
       <label class="switch"><input type="checkbox" id="freqTraveler" ${p.frequentTraveler?"checked":""}><span class="slider"></span></label>
     </div>
     <div class="field" id="freqTripsWrap" style="${p.frequentTraveler?"":"display:none"}">
